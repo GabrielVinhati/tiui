@@ -1,7 +1,9 @@
 import { pool } from './pool';
 
 export async function seedDatabase(): Promise<void> {
-  await pool.query('TRUNCATE TABLE audit_logs, payment_webhook_logs, orders RESTART IDENTITY CASCADE');
+  await pool.query(
+    'TRUNCATE TABLE audit_logs, payments, payment_webhook_logs, orders RESTART IDENTITY CASCADE'
+  );
 
   await pool.query(
     `INSERT INTO orders (folio, recipient_name, status, total_amount, paid_amount, incident_reported, created_at, updated_at)
@@ -19,8 +21,16 @@ export async function seedDatabase(): Promise<void> {
   await pool.query(
     `INSERT INTO payment_webhook_logs (provider, provider_event_id, folio, amount, payload)
      VALUES
-      ('paycash', 'evt-dup-001', 'ORD-1003', 200, '{"eventId":"evt-dup-001","folio":"ORD-1003","amount":200}'::jsonb),
-      ('paycash', 'evt-dup-001', 'ORD-1003', 200, '{"eventId":"evt-dup-001","folio":"ORD-1003","amount":200}'::jsonb)`
+      ('paycash', 'evt-seed-001', 'ORD-1003', 200, '{"eventId":"evt-seed-001","folio":"ORD-1003","amount":200}'::jsonb)`
+  );
+
+  await pool.query(
+    `INSERT INTO payments (order_id, amount, source, external_reference, paid_at)
+     SELECT id, 400, 'manual', NULL, now() - interval '2 day' FROM orders WHERE folio='ORD-1003'
+     UNION ALL
+     SELECT id, 950, 'manual', NULL, now() - interval '1 day' FROM orders WHERE folio='ORD-1006'
+     UNION ALL
+     SELECT id, 710, 'manual', NULL, now() FROM orders WHERE folio='ORD-1008'`
   );
 
   await pool.query(

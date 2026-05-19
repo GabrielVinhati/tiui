@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { getOrderByIdService, listOrdersService, payOrderService } from './orders.service';
+import { OrderNotPayableError, getOrderByIdService, listOrdersService, payOrderService } from './orders.service';
 
 const router = Router();
 
@@ -23,6 +23,9 @@ router.get('/', async (req, res, next) => {
     const orders = await listOrdersService(query);
     res.json({ data: orders });
   } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ message: 'Invalid query', issues: error.issues });
+    }
     next(error);
   }
 });
@@ -30,8 +33,11 @@ router.get('/', async (req, res, next) => {
 router.get('/:id', async (req, res, next) => {
   try {
     const id = Number(req.params.id);
-    const order = await getOrderByIdService(id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'Invalid id' });
+    }
 
+    const order = await getOrderByIdService(id);
     if (!order) {
       return res.status(404).json({ message: 'Order not found' });
     }
@@ -45,6 +51,10 @@ router.get('/:id', async (req, res, next) => {
 router.patch('/:id/pay', async (req, res, next) => {
   try {
     const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'Invalid id' });
+    }
+
     const body = paySchema.parse(req.body);
     const order = await payOrderService(id, body.amount, body.source);
 
@@ -57,7 +67,13 @@ router.patch('/:id/pay', async (req, res, next) => {
     if (error instanceof z.ZodError) {
       return res.status(400).json({ message: 'Invalid payload', issues: error.issues });
     }
-
+    if (error instanceof OrderNotPayableError) {
+      return res.status(409).json({
+        message: 'Order is not payable',
+        reason: error.reason,
+        currentStatus: error.currentStatus,
+      });
+    }
     return next(error);
   }
 });

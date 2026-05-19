@@ -1,10 +1,15 @@
+import { PoolClient } from 'pg';
 import { pool } from '../../db/pool';
+
+type QueryExecutor = Pick<PoolClient, 'query'>;
+
+export type OrderStatus = 'pending' | 'in_route' | 'delivered' | 'cancelled' | 'paid';
 
 export type Order = {
   id: number;
   folio: string;
   recipient_name: string | null;
-  status: 'pending' | 'in_route' | 'delivered' | 'cancelled' | 'paid';
+  status: OrderStatus;
   total_amount: number;
   paid_amount: number;
   incident_reported: boolean;
@@ -15,7 +20,7 @@ export type Order = {
 const mapRowToOrder = (row: any): Order => ({
   id: row.id,
   folio: row.folio,
-  recipient_name: row.recipient_name.trim(),
+  recipient_name: typeof row.recipient_name === 'string' ? row.recipient_name.trim() : null,
   status: row.status,
   total_amount: Number(row.total_amount),
   paid_amount: Number(row.paid_amount),
@@ -34,7 +39,7 @@ export async function listOrders(filters: {
   const where: string[] = [];
   const values: Array<string | number> = [];
 
-  if (filters.status && !filters.from && !filters.to) {
+  if (filters.status) {
     values.push(filters.status);
     where.push(`status = $${values.length}`);
   }
@@ -62,27 +67,48 @@ export async function listOrders(filters: {
   return result.rows.map(mapRowToOrder);
 }
 
-export async function getOrderById(id: number): Promise<Order | null> {
-  const result = await pool.query('SELECT * FROM orders WHERE id = $1', [id]);
+export async function getOrderById(id: number, executor: QueryExecutor = pool): Promise<Order | null> {
+  const result = await executor.query('SELECT * FROM orders WHERE id = $1', [id]);
   if (!result.rows[0]) {
     return null;
   }
   return mapRowToOrder(result.rows[0]);
 }
 
-export async function getOrderByFolio(folio: string): Promise<Order | null> {
-  const result = await pool.query('SELECT * FROM orders WHERE folio = $1', [folio]);
+export async function getOrderByFolio(folio: string, executor: QueryExecutor = pool): Promise<Order | null> {
+  const result = await executor.query('SELECT * FROM orders WHERE folio = $1', [folio]);
   if (!result.rows[0]) {
     return null;
   }
   return mapRowToOrder(result.rows[0]);
 }
 
-export async function updateOrderPayment(orderId: number, amount: number, nextStatus?: string): Promise<Order> {
+export async function lockOrderById(client: PoolClient, id: number): Promise<Order | null> {
+  const result = await client.query('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [id]);
+  if (!result.rows[0]) {
+    return null;
+  }
+  return mapRowToOrder(result.rows[0]);
+}
+
+export async function lockOrderByFolio(client: PoolClient, folio: string): Promise<Order | null> {
+  const result = await client.query('SELECT * FROM orders WHERE folio = $1 FOR UPDATE', [folio]);
+  if (!result.rows[0]) {
+    return null;
+  }
+  return mapRowToOrder(result.rows[0]);
+}
+
+export async function updateOrderPayment(
+  orderId: number,
+  amount: number,
+  nextStatus: OrderStatus | undefined,
+  executor: QueryExecutor = pool
+): Promise<Order> {
   const statusSql = nextStatus ? ', status = $3' : '';
   const values = nextStatus ? [orderId, amount, nextStatus] : [orderId, amount];
 
-  const result = await pool.query(
+  const result = await executor.query(
     `UPDATE orders
      SET paid_amount = paid_amount + $2,
          updated_at = now()
